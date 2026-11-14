@@ -82,6 +82,14 @@ function removeWrapper(heroicDir, appName, exe) {
   const before = settings.wrapperOptions.length;
   settings.wrapperOptions = settings.wrapperOptions.filter((w) => !(w && (w.exe === exe || String(w.exe).endsWith("/crosshairx-wrapper.sh"))));
   if (settings.wrapperOptions.length === before) return false;
+  // We created this file (no backup was needed) and it now holds nothing
+  // else: remove it so uninstalling leaves no trace.
+  const onlyEmptyWrappers = Object.keys(settings).every((k) => k === "wrapperOptions") && settings.wrapperOptions.length === 0;
+  const onlyOurKeys = Object.keys(data).every((k) => k === appName || k === "version" || k === "explicit");
+  if (onlyEmptyWrappers && onlyOurKeys && !fs.existsSync(file + ".crosshairx-backup")) {
+    fs.unlinkSync(file);
+    return true;
+  }
   writeJsonAtomic(file, data);
   return true;
 }

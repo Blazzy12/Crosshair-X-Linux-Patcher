@@ -110,7 +110,11 @@ start_steam() {
   if [ "$FLATPAK" = 1 ]; then setsid -f flatpak run com.valvesoftware.Steam >/dev/null 2>&1 || true
   else setsid -f steam >/dev/null 2>&1 || true; fi
 }
-heroic_running() { pgrep -x heroic >/dev/null 2>&1; }
+# Official builds run as "heroic"; distro packages on the system Electron show
+# up as electron with Heroic's app path in the command line.
+heroic_running() {
+  pgrep -x heroic >/dev/null 2>&1 || pgrep -f -i 'heroic[^ ]*/resources/app\.asar|heroicgameslauncher' >/dev/null 2>&1
+}
 # Heroic keeps game settings in memory and rewrites them, so edit them only
 # while it is closed. Heroic has no "quit" command; ask the user to close it.
 wait_for_heroic_closed() {
@@ -344,7 +348,10 @@ case "$STEAM_STATE" in
 esac
 [ "$STEAM_STATE" != skip ] && [ -z "$STEAM_GAME" ] && echo "  Then install Crosshair X from your Steam library if you haven't yet."
 case "$HEROIC_STATE" in
-  done) echo "Heroic: press Play on Crosshair X to start the Linux version." ;;
+  done)
+    echo "Heroic: press Play on Crosshair X to start the Linux version."
+    echo "  If it still starts the Windows version, check Crosshair X → Settings → Advanced →"
+    echo "  Wrapper command lists: $TOOL/crosshairx-wrapper.sh" ;;
   manual)
     echo "Heroic, last step: Crosshair X → Settings → Advanced → Wrapper command → add:"
     echo "  ${bold}$TOOL/crosshairx-wrapper.sh${off}  (no arguments)" ;;
