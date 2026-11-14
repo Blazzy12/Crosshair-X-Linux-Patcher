@@ -23,13 +23,17 @@ function copyDir(src, dst) {
 
 class PatchError extends Error {}
 
+// `find` is a string, or a RegExp for code whose minified identifiers
+// (e.g. _0x3f5546) can differ between builds (Steam vs Epic, updates).
 function patchFile(file, patches) {
   let s = fs.readFileSync(file, "utf8");
   for (const { find, replace, all } of patches) {
-    const count = s.split(find).length - 1;
+    const re = find instanceof RegExp ? new RegExp(find.source, "g") : null;
+    const count = re ? (s.match(re) || []).length : s.split(find).length - 1;
     if (count === 0) throw new PatchError(`patch target not found in ${path.basename(file)}: ${find}\nThis Crosshair X version is not supported by this patch yet.`);
     if (count > 1 && !all) throw new PatchError(`patch target is ambiguous (${count} matches) in ${path.basename(file)}: ${find}`);
-    s = all ? s.split(find).join(replace) : s.replace(find, () => replace);
+    if (re) s = s.replace(all ? re : find, replace);
+    else s = all ? s.split(find).join(replace) : s.replace(find, () => replace);
   }
   fs.writeFileSync(file, s);
 }
@@ -50,16 +54,30 @@ function extractPngFromIco(icoPath, pngPath) {
   return true;
 }
 
+// Relative paths of all *.node files under a node_modules folder.
+function findNativeAddons(root) {
+  const out = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith(".node")) out.push(path.relative(root, p).split(path.sep).join("/"));
+    }
+  };
+  if (fs.existsSync(root)) walk(root);
+  return out;
+}
+
 function sourceStamp(gameDir, portVersion) {
   const st = fs.statSync(path.join(gameDir, "resources", "app.asar"));
-  return { portVersion: String(portVersion || "dev"), asarSize: st.size, asarMtimeMs: Math.floor(st.mtimeMs) };
+  return { portVersion: String(portVersion || "dev"), gameDir: path.resolve(gameDir), asarSize: st.size, asarMtimeMs: Math.floor(st.mtimeMs) };
 }
 
 function isUpToDate({ gameDir, runtimeDir, portVersion }) {
   try {
     const have = JSON.parse(fs.readFileSync(path.join(runtimeDir, "resources", "app", STAMP), "utf8"));
     const want = sourceStamp(gameDir, portVersion);
-    return have.portVersion === want.portVersion && have.asarSize === want.asarSize && have.asarMtimeMs === want.asarMtimeMs;
+    return have.portVersion === want.portVersion && have.gameDir === want.gameDir && have.asarSize === want.asarSize && have.asarMtimeMs === want.asarMtimeMs;
   } catch {
     return false;
   }
@@ -76,7 +94,8 @@ function patchApp({ gameDir, runtimeDir, layerDir, steamworksDir, portVersion, l
   log("extracting app.asar");
   asar.extractAll(asarPath, APP);
   const pkg = JSON.parse(fs.readFileSync(path.join(APP, "package.json"), "utf8"));
-  log(`Crosshair X ${pkg.version}`);
+  const distribution = (/\bconst DISTRIBUTION = "([a-z]+)";/.exec(fs.readFileSync(path.join(APP, "out", "main", "index.js"), "utf8")) || [])[1] || "unknown";
+  log(`Crosshair X ${pkg.version} (${distribution} build)`);
 
   log("copying app resources");
   for (const dir of ["resources", "translations"]) {
@@ -104,9 +123,22 @@ function patchApp({ gameDir, runtimeDir, layerDir, steamworksDir, portVersion, l
     for (const d of fs.readdirSync(koffiBuilds)) if (d !== "linux_x64") fs.rmSync(path.join(koffiBuilds, d), { recursive: true, force: true });
   }
 
+  // Every remaining native addon must be one we know about. A different
+  // build (e.g. the Epic one) could ship a Windows-only module we have no
+  // Linux replacement for; stop and name it rather than guessing.
+  const unknown = [...new Set(findNativeAddons(path.join(APP, "node_modules"))
+    .filter((f) => !/^koffi\/build\/koffi\/linux_x64\//.test(f))
+    .map((f) => f.split("/").slice(0, f.startsWith("@") ? 2 : 1).join("/")))];
+  if (unknown.length) {
+    throw new PatchError(`this Crosshair X build has native modules the Linux layer doesn't support yet: ${unknown.join(", ")}`);
+  }
+
   log("installing Linux runtime layer");
   copyDir(layerDir, path.join(APP, "linux"));
-  if (steamworksDir && fs.existsSync(path.join(steamworksDir, "steamworksjs.linux-x64-gnu.node"))) {
+  const steamPkg = path.join(APP, "node_modules", "@centerpoint-gaming", "steamworks.js");
+  if (!fs.existsSync(steamPkg)) {
+    log("no Steam integration in this build (not needed)");
+  } else if (steamworksDir && fs.existsSync(path.join(steamworksDir, "steamworksjs.linux-x64-gnu.node"))) {
     copyDir(steamworksDir, path.join(APP, "node_modules", "@centerpoint-gaming", "steamworks.js", "dist", "linux64"));
   } else {
     log("warning: no Linux steamworks.js binary; Steam features will be disabled");
@@ -124,8 +156,8 @@ function patchApp({ gameDir, runtimeDir, layerDir, steamworksDir, portVersion, l
     },
     {
       // Profile storage path is concatenated with "\" separators.
-      find: 'return _0x3f5546.app["getPath"]("userData") + "\\\\" + PROFILE_DIR + "\\\\";',
-      replace: 'return _0x3f5546.app["getPath"]("userData") + "/" + PROFILE_DIR + "/";',
+      find: /return (_0x[0-9a-f]+)\.app\["getPath"\]\("userData"\) \+ "\\\\" \+ PROFILE_DIR \+ "\\\\";/,
+      replace: 'return $1.app["getPath"]("userData") + "/" + PROFILE_DIR + "/";',
     },
   ]);
   const rendererDir = path.join(APP, "out", "renderer", "assets");
@@ -156,7 +188,7 @@ function patchApp({ gameDir, runtimeDir, layerDir, steamworksDir, portVersion, l
   return pkg.version;
 }
 
-module.exports = { patchApp, isUpToDate, PatchError };
+module.exports = { patchApp, isUpToDate, findNativeAddons, PatchError };
 
 if (require.main === module) {
   const args = process.argv.slice(2);

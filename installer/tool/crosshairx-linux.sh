@@ -1,6 +1,7 @@
 #!/bin/sh
-# Crosshair X (Linux) launcher: re-patches the Steam copy of Crosshair X when
-# it has changed (Steam update or new patch version), then starts it.
+# Crosshair X (Linux) launcher: re-patches your Crosshair X install (Steam or
+# Epic/Heroic) when it has changed (game update, new patch version, or a
+# different install), then starts it.
 #   crosshairx-linux.sh [--game <Crosshair X install dir>] [app args / crosshair-x:// URL]
 TOOL=$(dirname "$(readlink -f "$0")")
 ELECTRON="$TOOL/electron/crosshairx"
@@ -9,7 +10,8 @@ GAME_DIR=""
 if [ "$1" = "--game" ]; then GAME_DIR="$2"; shift 2; fi
 [ -z "$GAME_DIR" ] && [ -n "$STEAM_COMPAT_INSTALL_PATH" ] && GAME_DIR="$STEAM_COMPAT_INSTALL_PATH"
 [ -z "$GAME_DIR" ] && [ -f "$TOOL/game-dir" ] && GAME_DIR=$(cat "$TOOL/game-dir")
-if [ -z "$GAME_DIR" ] || [ ! -f "$GAME_DIR/resources/app.asar" ]; then
+# Installed as a Steam compatibility tool: ask Steam where the game is.
+if { [ -z "$GAME_DIR" ] || [ ! -f "$GAME_DIR/resources/app.asar" ]; } && [ -f "$TOOL/../../config/config.vdf" ]; then
   FOUND=$(ELECTRON_RUN_AS_NODE=1 "$ELECTRON" "$TOOL/patcher/steamcfg.js" find-game "$TOOL/../.." 1366800 2>/dev/null) && GAME_DIR="$FOUND"
 fi
 
@@ -38,7 +40,7 @@ if [ -n "$GAME_DIR" ] && [ -f "$GAME_DIR/resources/app.asar" ]; then
     cp -f "$TOOL/electron/resources/resources/logo.png" "$TOOL/icon.png" 2>/dev/null
   fi
 elif [ ! -f "$TOOL/electron/resources/app/package.json" ]; then
-  fail "Crosshair X isn't installed. Install it from your Steam library first."
+  fail "Crosshair X isn't installed. Install it from your Steam or Epic (Heroic) library first."
   exit 1
 fi
 
